@@ -1,6 +1,8 @@
 package com.nuvio.app.features.home.components
 
 import androidx.compose.animation.animateContentSize
+import com.nuvio.app.controller.ControllerFocusZone
+import com.nuvio.app.controller.controllerFocusable
 import com.nuvio.app.core.ui.NuvioDesktopAnimation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
@@ -54,7 +55,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,8 +67,8 @@ import com.nuvio.app.core.ui.DesktopBackdropVerticalBias
 import com.nuvio.app.core.ui.NuvioDesktopImageScaling
 import com.nuvio.app.core.ui.NuvioAsyncImage as AsyncImage
 import com.nuvio.app.core.ui.NuvioTokens
+import com.nuvio.app.core.ui.nuvioFocusBorder
 import com.nuvio.app.core.ui.isFullscreenActionSupported
-import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.heroStretchHeight
 import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.core.ui.heroStretchZoom
@@ -84,7 +84,6 @@ import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private const val HERO_BACKGROUND_PARALLAX = 0.055f
 private const val HERO_BACKGROUND_SCALE = 1.14f
@@ -164,8 +163,12 @@ fun HomeHeroSection(
     ScreenActivityEffect(autoScrollPage, items.size) { active ->
         if (!active || items.size <= 1) return@ScreenActivityEffect
         delay(HERO_AUTO_SCROLL_INTERVAL_MS)
-        while (pagerState.isScrollInProgress) {
-            delay(100L)
+        while (
+            pagerState.isScrollInProgress ||
+            listState?.isScrollInProgress == true ||
+            (listState != null && listState.firstVisibleItemIndex > 0)
+        ) {
+            delay(250L)
         }
 
         val nextPage = pagerState.currentPage + 1
@@ -206,9 +209,7 @@ fun HomeHeroSection(
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = false,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = 0.01f },
+                modifier = Modifier.fillMaxSize(),
             ) {
                 Box(modifier = Modifier.fillMaxSize())
             }
@@ -228,6 +229,8 @@ fun HomeHeroSection(
                         layout.contentHorizontalPadding,
                     ),
                     coroutineScope = coroutineScope,
+                    showImdbRating = showImdbRating,
+                    showMdbListRatings = showMdbListRatings,
                     onItemClick = onItemClick,
                 )
             } else {
@@ -270,54 +273,56 @@ private fun HeroBackgroundLayers(
 
     val backgroundMotionStrength = if (desktopFrame) layout.backgroundMotionStrength else 1f
     layerPages.forEach { page ->
-        val item = items[page % items.size]
-        val imageUrl = item.banner ?: item.poster
-        val backgroundModifier = if (desktopFrame) {
-            Modifier
-                .fillMaxSize()
-                .heroStretchZoom { stretchPx() * backgroundMotionStrength }
-        } else {
-            Modifier
-                .fillMaxWidth()
-                .height(layout.heroHeight)
-                .heroStretchZoom(stretchPx)
-        }
-        AsyncImage(
-            model = if (desktopFrame) originalTmdbImageUrl(imageUrl) else imageUrl,
-            contentDescription = item.name,
-            desktopAnimation = NuvioDesktopAnimation.Always,
-            modifier = backgroundModifier
-                .graphicsLayer {
-                    val pageOffset = heroPageOffset(pagerState, page)
-                    val scrollOffsetPx = heroScrollOffsetPx(listState, heroHeightPx)
-                    val scrollScale = if (desktopFrame) {
-                        1f + (heroBackgroundScrollScale(scrollOffsetPx) - 1f) * backgroundMotionStrength
-                    } else {
-                        heroBackgroundScrollScale(scrollOffsetPx)
-                    }
+        key(page) {
+            val item = items[page % items.size]
+            val imageUrl = item.banner ?: item.poster
+            val backgroundModifier = if (desktopFrame) {
+                Modifier
+                    .fillMaxSize()
+                    .heroStretchZoom { stretchPx() * backgroundMotionStrength }
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .height(layout.heroHeight)
+                    .heroStretchZoom(stretchPx)
+            }
+            AsyncImage(
+                model = if (desktopFrame) originalTmdbImageUrl(imageUrl) else imageUrl,
+                contentDescription = item.name,
+                desktopAnimation = NuvioDesktopAnimation.Always,
+                modifier = backgroundModifier
+                    .graphicsLayer {
+                        val pageOffset = heroPageOffset(pagerState, page)
+                        val scrollOffsetPx = heroScrollOffsetPx(listState, heroHeightPx)
+                        val scrollScale = if (desktopFrame) {
+                            1f + (heroBackgroundScrollScale(scrollOffsetPx) - 1f) * backgroundMotionStrength
+                        } else {
+                            heroBackgroundScrollScale(scrollOffsetPx)
+                        }
 
-                    alpha = heroPageVisibility(pageOffset)
-                    translationX = -pageOffset * heroWidthPx * HERO_BACKGROUND_PARALLAX
-                    translationY = if (desktopFrame) {
-                        heroDesktopBackgroundScrollTranslationY(scrollOffsetPx) * backgroundMotionStrength
-                    } else {
-                        heroBackgroundScrollTranslationY(scrollOffsetPx)
-                    }
-                    val baseScale = if (desktopFrame) 1f else HERO_BACKGROUND_SCALE
-                    scaleX = baseScale * scrollScale
-                    scaleY = baseScale * scrollScale
+                        alpha = heroPageVisibility(pageOffset)
+                        translationX = -pageOffset * heroWidthPx * HERO_BACKGROUND_PARALLAX
+                        translationY = if (desktopFrame) {
+                            heroDesktopBackgroundScrollTranslationY(scrollOffsetPx) * backgroundMotionStrength
+                        } else {
+                            heroBackgroundScrollTranslationY(scrollOffsetPx)
+                        }
+                        val baseScale = if (desktopFrame) 1f else HERO_BACKGROUND_SCALE
+                        scaleX = baseScale * scrollScale
+                        scaleY = baseScale * scrollScale
+                    },
+                alignment = when {
+                    desktopFrame -> BiasAlignment(
+                        horizontalBias = 0f,
+                        verticalBias = DesktopBackdropVerticalBias,
+                    )
+                    layout.isTablet -> Alignment.TopCenter
+                    else -> Alignment.Center
                 },
-            alignment = when {
-                desktopFrame -> BiasAlignment(
-                    horizontalBias = 0f,
-                    verticalBias = DesktopBackdropVerticalBias,
-                )
-                layout.isTablet -> Alignment.TopCenter
-                else -> Alignment.Center
-            },
-            contentScale = ContentScale.Crop,
-            desktopImageScaling = NuvioDesktopImageScaling.Disabled,
-        )
+                contentScale = ContentScale.Crop,
+                desktopImageScaling = NuvioDesktopImageScaling.Disabled,
+            )
+        }
     }
 }
 
@@ -400,6 +405,8 @@ private fun HeroDesktopContentLayers(
     pagerState: PagerState,
     layout: HomeHeroLayout,
     heroWidthPx: Float,
+    showImdbRating: Boolean,
+    showMdbListRatings: Boolean,
     onItemClick: ((MetaPreview) -> Unit)?,
     includePagerNeighbors: Boolean,
 ) {
@@ -410,21 +417,25 @@ private fun HeroDesktopContentLayers(
     )
 
     layerPages.forEach { page ->
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val pageOffset = heroPageOffset(pagerState, page)
+        key(page) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val pageOffset = heroPageOffset(pagerState, page)
 
-                    alpha = heroPageVisibility(pageOffset)
-                    translationX = -pageOffset * heroWidthPx * HERO_CONTENT_PARALLAX
-                },
-        ) {
-            DesktopHeroContentBlock(
-                item = items[page % items.size],
-                layout = layout,
-                onItemClick = onItemClick,
-            )
+                        alpha = heroPageVisibility(pageOffset)
+                        translationX = -pageOffset * heroWidthPx * HERO_CONTENT_PARALLAX
+                    },
+            ) {
+                DesktopHeroContentBlock(
+                    item = items[page % items.size],
+                    layout = layout,
+                    showImdbRating = showImdbRating,
+                    showMdbListRatings = showMdbListRatings,
+                    onItemClick = onItemClick,
+                )
+            }
         }
     }
 }
@@ -524,6 +535,16 @@ private fun DefaultHomeHeroFrame(
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     modifier = Modifier
+                        .nuvioFocusBorder(RoundedCornerShape(40.dp))
+                        .controllerFocusable(
+                            id = "home_hero_view_details",
+                            zone = ControllerFocusZone.Content,
+                            groupKey = "home_hero",
+                            shape = RoundedCornerShape(40.dp),
+                            cornerRadius = 40.dp,
+                            selectLabel = stringResource(Res.string.home_view_details),
+                            onSelect = { onItemClick?.invoke(currentHeroItem(items, pagerState)) },
+                        )
                         .clickable(enabled = onItemClick != null) {
                             onItemClick?.invoke(currentHeroItem(items, pagerState))
                         },
@@ -562,12 +583,43 @@ private fun DesktopHomeHeroFrame(
     includePagerNeighbors: Boolean,
     contentHorizontalPadding: Dp,
     coroutineScope: CoroutineScope,
+    showImdbRating: Boolean,
+    showMdbListRatings: Boolean,
     onItemClick: ((MetaPreview) -> Unit)?,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val opacity = NuvioTokens.Opacity
     val space = NuvioTokens.Space
     val backgroundColor = colorScheme.background
+    val topFadeBrush = remember(backgroundColor, opacity.overlayHeavy) {
+        Brush.verticalGradient(
+            colors = listOf(
+                backgroundColor.copy(alpha = opacity.overlayHeavy),
+                Color.Transparent,
+            ),
+        )
+    }
+    val sideFadeBrush = remember(backgroundColor) {
+        Brush.horizontalGradient(
+            colorStops = arrayOf(
+                0.00f to backgroundColor.copy(alpha = 0.96f),
+                0.08f to backgroundColor.copy(alpha = 0.90f),
+                0.16f to backgroundColor.copy(alpha = 0.76f),
+                0.26f to backgroundColor.copy(alpha = 0.54f),
+                0.36f to backgroundColor.copy(alpha = 0.30f),
+                0.46f to backgroundColor.copy(alpha = 0.12f),
+                0.54f to Color.Transparent,
+            ),
+        )
+    }
+    val bottomFadeBrush = remember(backgroundColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                backgroundColor.copy(alpha = 0f),
+                backgroundColor,
+            ),
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -591,32 +643,13 @@ private fun DesktopHomeHeroFrame(
                 .fillMaxWidth()
                 .height(layout.topFadeHeight)
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            backgroundColor.copy(alpha = opacity.overlayHeavy),
-                            Color.Transparent,
-                        ),
-                    ),
-                ),
+                .background(topFadeBrush),
         )
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.00f to backgroundColor.copy(alpha = 0.96f),
-                            0.08f to backgroundColor.copy(alpha = 0.90f),
-                            0.16f to backgroundColor.copy(alpha = 0.76f),
-                            0.26f to backgroundColor.copy(alpha = 0.54f),
-                            0.36f to backgroundColor.copy(alpha = 0.30f),
-                            0.46f to backgroundColor.copy(alpha = 0.12f),
-                            0.54f to Color.Transparent,
-                        ),
-                    ),
-                ),
+                .background(sideFadeBrush),
         )
 
         Box(
@@ -624,14 +657,7 @@ private fun DesktopHomeHeroFrame(
                 .fillMaxWidth()
                 .height(layout.bottomFadeHeight)
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            backgroundColor.copy(alpha = 0f),
-                            backgroundColor,
-                        ),
-                    ),
-                ),
+                .background(bottomFadeBrush),
         )
 
         Box(
@@ -657,6 +683,8 @@ private fun DesktopHomeHeroFrame(
                     pagerState = pagerState,
                     layout = layout,
                     heroWidthPx = heroWidthPx,
+                    showImdbRating = showImdbRating,
+                    showMdbListRatings = showMdbListRatings,
                     onItemClick = onItemClick,
                     includePagerNeighbors = includePagerNeighbors,
                 )
@@ -712,6 +740,7 @@ private fun HeroPageIndicatorRow(
             val activeFraction = heroPageVisibility(pagerState, page)
             Box(
                 modifier = Modifier
+                    .nuvioFocusBorder(CircleShape, borderWidth = 2.dp)
                     .clickable {
                         coroutineScope.launch {
                             pagerState.animateScrollToPage(heroPageForItem(pagerState.currentPage, index, itemCount))
@@ -766,48 +795,6 @@ private fun currentHeroItem(
 }
 
 @Composable
-private fun HeroPageIndicatorDot(
-    pagerState: PagerState,
-    page: Int,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onBackground)
-            .graphicsLayer {
-                val activeFraction = heroPageVisibility(pagerState, page)
-                alpha = 0.35f + (0.57f * activeFraction)
-            }
-            .heroPageIndicatorSize(pagerState = pagerState, page = page),
-    )
-}
-
-private fun Modifier.heroPageIndicatorSize(
-    pagerState: PagerState,
-    page: Int,
-): Modifier = layout { measurable, constraints ->
-    val activeFraction = heroPageVisibility(pagerState, page)
-    val widthPx = (8.dp.toPx() + (24.dp.toPx() * activeFraction)).roundToInt()
-    val heightPx = 8.dp.roundToPx()
-    val constrainedWidth = widthPx.coerceIn(constraints.minWidth, constraints.maxWidth)
-    val constrainedHeight = heightPx.coerceIn(constraints.minHeight, constraints.maxHeight)
-    val placeable = measurable.measure(
-        constraints.copy(
-            minWidth = constrainedWidth,
-            maxWidth = constrainedWidth,
-            minHeight = constrainedHeight,
-            maxHeight = constrainedHeight,
-        ),
-    )
-
-    layout(constrainedWidth, constrainedHeight) {
-        placeable.place(0, 0)
-    }
-}
-
-@Composable
 fun HomeHeroReservedSpace(
     modifier: Modifier = Modifier,
     viewportHeight: Dp? = null,
@@ -859,6 +846,7 @@ private fun HeroContentBlock(
                 modifier = Modifier
                     .fillMaxWidth(layout.logoWidthFraction)
                     .aspectRatio(2.6f)
+                    .nuvioFocusBorder(RoundedCornerShape(NuvioTokens.Radius.md))
                     .clickable(enabled = onItemClick != null) {
                         onItemClick?.invoke(item)
                     },
@@ -871,6 +859,7 @@ private fun HeroContentBlock(
                 text = item.name,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .nuvioFocusBorder(RoundedCornerShape(NuvioTokens.Radius.md))
                     .clickable(enabled = onItemClick != null) {
                         onItemClick?.invoke(item)
                     },
@@ -901,6 +890,8 @@ private fun HeroContentBlock(
 private fun DesktopHeroContentBlock(
     item: MetaPreview,
     layout: HomeHeroLayout,
+    showImdbRating: Boolean,
+    showMdbListRatings: Boolean,
     onItemClick: ((MetaPreview) -> Unit)?,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -912,6 +903,7 @@ private fun DesktopHeroContentBlock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .nuvioFocusBorder(RoundedCornerShape(NuvioTokens.Radius.md))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -957,21 +949,13 @@ private fun DesktopHeroContentBlock(
             )
         }
 
-        val genreText = desktopHeroGenreText(item)
-        if (genreText.isNotBlank()) {
-            Spacer(modifier = Modifier.height(NuvioTokens.Space.s12))
-            Text(
-                text = genreText,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = NuvioTokens.Type.bodyMd,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = NuvioTokens.LetterSpacing.none,
-                ),
-                color = colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Spacer(modifier = Modifier.height(NuvioTokens.Space.s12))
+        HomeHeroMetaRows(
+            item = item,
+            isTablet = true,
+            showImdbRating = showImdbRating,
+            showMdbListRatings = showMdbListRatings,
+        )
 
         item.description?.takeIf { it.isNotBlank() }?.let { description ->
             Spacer(modifier = Modifier.height(NuvioTokens.Space.s16))
@@ -997,6 +981,16 @@ private fun DesktopHeroContentBlock(
                 Surface(
                     modifier = Modifier
                         .height(48.dp)
+                        .nuvioFocusBorder(RoundedCornerShape(40.dp))
+                        .controllerFocusable(
+                            id = "home_hero_view_details",
+                            zone = ControllerFocusZone.Content,
+                            groupKey = "home_hero",
+                            shape = RoundedCornerShape(40.dp),
+                            cornerRadius = 40.dp,
+                            selectLabel = stringResource(Res.string.home_view_details),
+                            onSelect = { onItemClick(item) },
+                        )
                         .clickable { onItemClick(item) },
                     color = colorScheme.onBackground,
                     contentColor = colorScheme.background,
@@ -1032,24 +1026,6 @@ private fun desktopHeroLogoSlotHeight(layout: HomeHeroLayout): Dp =
         layout.contentMaxWidth >= 520.dp -> 112.dp
         else -> 104.dp
     }
-
-private fun desktopHeroGenreText(item: MetaPreview): String =
-    item.genres
-        .take(3)
-        .joinToString(" • ")
-        .ifBlank { item.type.replaceFirstChar(Char::uppercase) }
-
-@Composable
-private fun HeroMetaText(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onBackground,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
 
 internal fun homeHeroLayout(
     maxWidthDp: Float,
@@ -1200,16 +1176,6 @@ private fun mobileHeroHeight(
     } else {
         cappedHeight.coerceIn(MOBILE_HERO_MIN_HEIGHT_DP.dp, MOBILE_HERO_MAX_HEIGHT_DP.dp)
     }
-}
-
-@Composable
-private fun HeroMetaDot() {
-    Box(
-        modifier = Modifier
-            .size(4.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)),
-    )
 }
 
 private fun heroScrollOffsetPx(
